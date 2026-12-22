@@ -243,7 +243,7 @@ label.f input,label.f select{margin-top:4px;color:var(--ink)}
   <div class="grid2">
     <label class="f">Axle ratio<input id="cfgAxle" inputmode="decimal"></label>
     <label class="f">Tire diameter, inches<input id="cfgTire" inputmode="decimal"></label>
-    <label class="f">Commanded gear reads<select id="cfgGearOff"><option value="0">as 1 to 4</option><option value="1">one low (0 to 3)</option></select></label>
+    <label class="f">Commanded gear reads<select id="cfgGearOff"><option value="x2">doubled (2, 4, 6, 8)</option><option value="plain">as 1 to 4</option><option value="low">one low (0 to 3)</option></select></label>
   </div>
   <p class="hint">Axle ratio is on the tag on the rear axle cover or the door sticker's axle code. Tire diameter is on the sidewall for LT sizes (e.g. 33x12.50R15), or about 31.7 in for LT235/85R16.</p>
 
@@ -353,7 +353,7 @@ const PIDS = [
   {id:0x2F, name:"INDS", desc:"Neutral/drive input", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x30, name:"BCSDC", desc:"Converter clutch duty", unit:"%", dec:"u12", scale:0.0488, conf:1},
   {id:0x31, name:"PID31", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
-  {id:0x32, name:"GR_CM", desc:"Commanded gear", unit:"", dec:"lo8", scale:1.0, conf:1},
+  {id:0x32, name:"GR_CM", desc:"Commanded gear (2, 4, 6, 8 = 1st to 4th on the F-350)", unit:"", dec:"lo8", scale:1.0, conf:2},
   {id:0x33, name:"PID33", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x34, name:"PID34", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x35, name:"ETVOCM", desc:"Shift/EPC monitor", unit:"", dec:"u12", scale:0.25, conf:0},
@@ -584,8 +584,17 @@ const STEPS = ['idle', 'clearing DCL errors', 'announcing value list', 'sending 
                'requesting codes', 'reading codes', 'dropping to 2400 baud'];
 const STATES = ['stopped', 'connecting', 'locked on', 'sniffing'];
 
+// Commanded gear (PID 32) as 1-4. On the F-350 it reads 2, 4, 6, 8 ('x2');
+// 'plain' reads 1-4, 'low' reads 0-3.
+function gearFromCmd(raw, mode) {
+  if (raw == null) return null;
+  if (mode === 'plain') return raw;
+  if (mode === 'low') return raw + 1;
+  return raw % 2 === 0 ? raw / 2 : null;
+}
+
 if (typeof module !== 'undefined') module.exports = { PIDS, PID_BY_ID, raw12, wordValid, makeWord, pidValue, pidText, Parser,
-  decodeMsg, Writer, frameMsg, voltsToF, fToVolts, transRatio, gearFromRatio, slipPct, selectorFrom, tcState, codeText, E4OD };
+  decodeMsg, Writer, frameMsg, voltsToF, fToVolts, transRatio, gearFromRatio, gearFromCmd, slipPct, selectorFrom, tcState, codeText, E4OD };
 </script>
 
 <script>
@@ -598,11 +607,17 @@ const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
 const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 
 // ---- settings kept on the phone ----
-const DEFAULTS = { axle: 4.10, tire: 31.7, gearOff: 0, theme: 'auto', wake: true, reconnect: true,
+const DEFAULTS = { axle: 4.10, tire: 31.7, gearMode: 'x2', theme: 'auto', wake: true, reconnect: true,
                    prndl: {}, tc: { wired: [false, false], base: null } };
 let cfg = loadCfg();
 function loadCfg() {
-  try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('f350cfg') || '{}')); }
+  try {
+    const saved = JSON.parse(localStorage.getItem('f350cfg') || '{}');
+    // Before gearMode there was gearOff (0 = 1-4, 1 = 0-3); the F-350 reads 2-8.
+    if (saved.gearMode == null) saved.gearMode = saved.gearOff == 1 ? 'low' : 'x2';
+    delete saved.gearOff;
+    return Object.assign({}, DEFAULTS, saved);
+  }
   catch (e) { return Object.assign({}, DEFAULTS); }
 }
 function saveCfg() { try { localStorage.setItem('f350cfg', JSON.stringify(cfg)); } catch (e) { /* private mode: settings last this visit */ } }
@@ -671,7 +686,7 @@ function derive() {
   d.pdlRaw = pdl ? raw12(pdl.lo, pdl.hi) : null;
   d.sel = selectorFrom(d.pdlRaw, prndlMap());
   const gc = rawOf(0x32);
-  d.gearCmd = gc ? gc.lo + Number(cfg.gearOff || 0) : null;
+  d.gearCmd = gc ? gearFromCmd(gc.lo, cfg.gearMode) : null;
   d.ratio = transRatio(d.rpm, d.mph, cfg.axle, cfg.tire);
   d.gearRatio = gearFromRatio(d.ratio);
   const lockDuty = val(0x30);
@@ -1001,7 +1016,7 @@ function startDemo(t0 = 0) {
     put(0x02, (tp > 1.5 ? 19 : mph > 1 ? 15.5 : 11.2) * 8); put(0x03, 29.4 * 8); put(0x27, (tp > 1.5 ? 68 : mph > 1 ? 41 : 19) / 0.0488);
     put(0x0D, 2048); put(0x1B, (od ? 0x100 : 0) | (w.ect > 150 ? 1 : 0)); put(0x1A, (sel === 'P' || sel === 'N') ? 0x80 : 0xC0);
     put(0x06, fToVolts(w.ect) / 0.004875); put(0x05, fToVolts(72) / 0.004875); put(0x37, fToVolts(w.tot) / 0.004875);
-    put(0x38, pdlRaw[sel]); put(0x32, gear || 1); put(0x30, lock ? 2048 : 0); put(0x0E, tp > 1.5 ? 0 : 0xFF);
+    put(0x38, pdlRaw[sel]); put(0x32, 2 * (gear || 1)); put(0x30, lock ? 2048 : 0); put(0x0E, tp > 1.5 ? 0 : 0xFF);
     put(0x15, 1100); put(0x2A, 650 / 16); put(0x28, 0); put(0x36, 410); put(0x2F, sel === 'P' || sel === 'N' ? 0 : 1);
     push('V', V);
     if (Math.round(w.t * 10) % 5 === 0) {
@@ -1113,7 +1128,7 @@ $('btnReport').addEventListener('click', () => {
 
 // Setup form
 function syncSetupForm() {
-  $('cfgAxle').value = cfg.axle; $('cfgTire').value = cfg.tire; $('cfgGearOff').value = String(cfg.gearOff || 0);
+  $('cfgAxle').value = cfg.axle; $('cfgTire').value = cfg.tire; $('cfgGearOff').value = cfg.gearMode || 'x2';
   $('cfgTheme').value = cfg.theme; $('cfgWake').checked = cfg.wake; $('cfgReconnect').checked = cfg.reconnect;
   $('tcW1').checked = !!cfg.tc.wired[0]; $('tcW2').checked = !!cfg.tc.wired[1];
   $('about').textContent = 'App version ' + APP_VERSION + '. Settings on this page stay on this phone.';
@@ -1121,7 +1136,7 @@ function syncSetupForm() {
 const num = (id, fallback) => { const v = parseFloat($(id).value); return Number.isFinite(v) && v > 0 ? v : fallback; };
 $('cfgAxle').addEventListener('change', () => { cfg.axle = num('cfgAxle', cfg.axle); saveCfg(); });
 $('cfgTire').addEventListener('change', () => { cfg.tire = num('cfgTire', cfg.tire); saveCfg(); });
-$('cfgGearOff').addEventListener('change', e => { cfg.gearOff = +e.target.value; saveCfg(); });
+$('cfgGearOff').addEventListener('change', e => { cfg.gearMode = e.target.value; saveCfg(); });
 $('cfgTheme').addEventListener('change', e => { cfg.theme = e.target.value; saveCfg(); applyTheme(); });
 $('cfgWake').addEventListener('change', e => { cfg.wake = e.target.checked; saveCfg(); if (cfg.wake && (connected || demo)) keepAwake(); else releaseWake(); });
 $('cfgReconnect').addEventListener('change', e => { cfg.reconnect = e.target.checked; saveCfg(); });
