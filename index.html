@@ -88,6 +88,16 @@ nav.tabs button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 3px 0 va
 .ro .val{font:600 34px/1.05 var(--num);font-variant-numeric:tabular-nums;white-space:nowrap}
 .ro .u{font:500 16px Barlow;color:var(--dim);margin-left:4px}
 .big .ro .val{font-size:54px}
+.ro .pk{color:var(--dim);font-size:13px;line-height:1.2;font-variant-numeric:tabular-nums}
+.ro.hot .val,.ro.hot .lbl{color:var(--amber)} .ro.stop .val,.ro.stop .lbl{color:var(--pointer)}
+.alarm{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--amber);color:var(--face);font:600 20px/1.2 var(--num)}
+.alarm[hidden]{display:none}
+.alarm.stop{background:var(--pointer);color:#fff}
+.alarm button{margin-left:auto;background:rgba(0,0,0,.22);color:inherit;flex:none}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--rule);border-radius:14px;padding:18px;width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h2{margin:0 0 4px}
+.rowbtn{display:block;width:100%;text-align:left;margin:6px 0}
 .ro.stale .val{color:var(--faint)}
 .small{display:grid;grid-template-columns:repeat(2,1fr);gap:0 18px}
 .dashfoot{color:var(--dim);font-size:13px;display:flex;gap:6px 16px;flex-wrap:wrap;padding-top:4px}
@@ -108,10 +118,12 @@ nav.tabs button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 3px 0 va
     border-right:1px solid var(--rule);padding:0 0 0 env(safe-area-inset-left)}
   nav.tabs button{min-height:0;font-size:15px}
   nav.tabs button[aria-selected=true]{box-shadow:inset -3px 0 0 var(--pointer)}
-  .dash{grid-template-columns:minmax(280px,38%) 1fr;grid-template-areas:"cluster big" "mpg small" "foot small";align-items:start;gap:8px 22px}
+  .dash{grid-template-columns:minmax(280px,38%) 1fr;grid-template-rows:auto auto auto 1fr;grid-template-areas:"cluster big" "cluster small" "mpg small" "foot small";align-items:start;gap:8px 22px}
   .cluster{grid-area:cluster;padding:12px 16px 14px;gap:10px 14px}
   #mpgRo{grid-area:mpg} #bigRo{grid-area:big} .small{grid-area:small;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:0 14px} .dashfoot{grid-area:foot}
   .ro .lbl{font-size:13px}
+  .ro .pk{font-size:12px;line-height:1.1}
+  .alarm{position:fixed;left:calc(76px + env(safe-area-inset-left));right:0;padding:4px 16px;min-height:46px;font-size:18px} .alarm button{min-height:36px;padding:5px 12px}
   .selector,.pointer{font-size:30px}
   .gear{font-size:64px}
   .big .ro .val{font-size:42px}
@@ -156,6 +168,7 @@ label.f input,label.f select{margin-top:4px;color:var(--ink)}
     <button class="solid" id="btnConnect">Connect</button>
   </div>
 </header>
+<div class="alarm" id="alarm" role="alert" hidden><span id="alarmText"></span><button id="alarmOk">Silence</button></div>
 
 <main>
 <!-- ================= Dash ================= -->
@@ -225,8 +238,13 @@ label.f input,label.f select{margin-top:4px;color:var(--ink)}
   </div>
 
   <h2>Record a drive</h2>
-  <p class="hint">Saves every value twice a second to a CSV file on the phone.</p>
+  <p class="hint">Saves every value up to four times a second to a CSV file. A copy is kept on the phone as you drive, so a crash or a closed app loses a few seconds at most.</p>
   <div class="row"><button id="btnRec">Start recording</button><span class="hint" id="recState"></span></div>
+  <div class="row" id="recKeptRow" hidden><button id="btnRecKept">Save the last recording</button><span class="hint" id="recKept"></span></div>
+
+  <h2>Past drives</h2>
+  <p class="hint">A summary appears about half a minute after you shut the engine off, and the last 20 stay here.</p>
+  <div id="drives"></div>
 
   <h2>Messages</h2>
   <div class="row">
@@ -245,7 +263,17 @@ label.f input,label.f select{margin-top:4px;color:var(--ink)}
     <label class="f">Tire diameter, inches<input id="cfgTire" inputmode="decimal"></label>
     <label class="f">Commanded gear reads<select id="cfgGearOff"><option value="x2">doubled (2, 4, 6, 8)</option><option value="plain">as 1 to 4</option><option value="low">one low (0 to 3)</option></select></label>
   </div>
-  <p class="hint">Axle ratio is on the tag on the rear axle cover or the door sticker's axle code. Tire diameter is on the sidewall for LT sizes (e.g. 33x12.50R15), or about 31.7 in for LT235/85R16.</p>
+  <p class="hint">Axle ratio is on the tag on the rear axle cover or the door sticker's axle code. Tire diameter is on the sidewall for LT sizes (e.g. 33x12.50R15), or about 31.7 in for LT235/85R16. Tires roll a little smaller than that under load, so if the locked ratios read 2 to 3% high, take that much off.</p>
+
+  <h2>Temperature warnings</h2>
+  <div class="grid2">
+    <label class="f">Coolant warning, °F<input id="cfgCoolWarn" inputmode="numeric"></label>
+    <label class="f">Coolant stop, °F<input id="cfgCoolStop" inputmode="numeric"></label>
+    <label class="f">Trans fluid warning, °F<input id="cfgTransWarn" inputmode="numeric"></label>
+    <label class="f">Trans fluid stop, °F<input id="cfgTransStop" inputmode="numeric"></label>
+  </div>
+  <label class="check"><input type="checkbox" id="cfgBeep"> Beep and vibrate too</label>
+  <div class="row"><button id="btnAlarmTest">Test the warning</button></div>
 
   <h2>Gear selector</h2>
   <p class="hint">Engine running, foot on the brake: move the shifter to each position and tap its letter. The selector reading shown under each letter is what the computer sent.</p>
@@ -291,6 +319,9 @@ label.f input,label.f select{margin-top:4px;color:var(--ink)}
 </section>
 </main>
 
+<dialog id="drive"><h2 id="driveTitle"></h2><p class="hint" id="driveWhen"></p><table><tbody id="driveRows"></tbody></table>
+  <div class="row"><button class="solid" id="driveClose">Close</button></div></dialog>
+
 <nav class="tabs" role="tablist">
   <button role="tab" data-tab="dash" aria-selected="true">Dash</button>
   <button role="tab" data-tab="data">Data</button>
@@ -304,7 +335,7 @@ label.f input,label.f select{margin-top:4px;color:var(--ink)}
 // Core: protocol, decoding and truck math. No page access here, so the
 // tests can run this part on a PC (tests/app_test.mjs).
 // =====================================================================
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2.1';
 
 // BEGIN PIDS (generated by tools/gen_app_pids.py)
 const PIDS = [
@@ -315,7 +346,7 @@ const PIDS = [
   {id:0x05, name:"IACT", desc:"Air temp sensor voltage", unit:"V", dec:"u12", scale:0.004875, conf:2},
   {id:0x06, name:"IECT", desc:"Coolant sensor voltage", unit:"V", dec:"u12", scale:0.004875, conf:2},
   {id:0x07, name:"IEGR", desc:"EGR position sensor voltage", unit:"V", dec:"u12", scale:0.004875, conf:2},
-  {id:0x08, name:"IEGO1", desc:"Oxygen sensor (unverified)", unit:"V", dec:"o2", scale:0.002675, conf:1},
+  {id:0x08, name:"IEGO1", desc:"Oxygen sensor (rich/lean only)", unit:"V", dec:"o2", scale:0.002675, conf:1},
   {id:0x09, name:"ITP", desc:"Throttle position voltage", unit:"V", dec:"u12", scale:0.004875, conf:2},
   {id:0x0A, name:"PID0A", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x0B, name:"IVCAL", desc:"Sensor reference (VREF)", unit:"V", dec:"u12", scale:0.00975, conf:1},
@@ -343,13 +374,13 @@ const PIDS = [
   {id:0x25, name:"FMEM2", desc:"Failure-mode flags 2", unit:"", dec:"bits", scale:1.0, conf:0},
   {id:0x26, name:"IMAF", desc:"Air flow meter (not on this truck)", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x27, name:"LOAD", desc:"Engine load (air charge)", unit:"%", dec:"u12", scale:0.0488, conf:1},
-  {id:0x28, name:"KAMRF1", desc:"Long-term fuel adapt (scale ?)", unit:"", dec:"u12", scale:0.0625, conf:1},
+  {id:0x28, name:"KAMRF1", desc:"Long-term fuel trim (1.00 = none)", unit:"", dec:"u12", scale:0.0625, conf:1},
   {id:0x29, name:"PID29", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x2A, name:"DSDRPM", desc:"Desired idle rpm", unit:"rpm", dec:"u12", scale:16.0, conf:1},
   {id:0x2B, name:"RATCH", desc:"Closed-throttle reference", unit:"", dec:"u12", scale:0.25, conf:1},
   {id:0x2C, name:"LAMBSE2", desc:"Commanded lambda, bank 2", unit:"", dec:"u12", scale:0.00048828125, conf:1},
   {id:0x2D, name:"ATMR1", desc:"Time since start", unit:"s", dec:"u12", scale:1.0, conf:1},
-  {id:0x2E, name:"IOCC", desc:"Overdrive cancel switch input", unit:"", dec:"raw", scale:1.0, conf:0},
+  {id:0x2E, name:"IOCC", desc:"Unknown (not the O/D switch)", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x2F, name:"INDS", desc:"Neutral/drive input", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x30, name:"BCSDC", desc:"Converter clutch duty", unit:"%", dec:"u12", scale:0.0488, conf:1},
   {id:0x31, name:"PID31", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
@@ -357,7 +388,7 @@ const PIDS = [
   {id:0x33, name:"PID33", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x34, name:"PID34", desc:"Unknown", unit:"", dec:"raw", scale:1.0, conf:0},
   {id:0x35, name:"ETVOCM", desc:"Shift/EPC monitor", unit:"", dec:"u12", scale:0.25, conf:0},
-  {id:0x36, name:"TV_PRES", desc:"EPC pressure (scale ?)", unit:"", dec:"raw", scale:1.0, conf:0},
+  {id:0x36, name:"TV_PRES", desc:"Commanded EPC pressure (psi ?)", unit:"psi", dec:"raw", scale:1.0, conf:0},
   {id:0x37, name:"ITOT", desc:"Trans fluid temp sensor voltage", unit:"V", dec:"u12", scale:0.004875, conf:1},
   {id:0x38, name:"PDL", desc:"Gear selector (PRNDL) raw", unit:"", dec:"raw", scale:1.0, conf:0}
 ];
@@ -593,7 +624,145 @@ function gearFromCmd(raw, mode) {
   return raw % 2 === 0 ? raw / 2 : null;
 }
 
-if (typeof module !== 'undefined') module.exports = { PIDS, PID_BY_ID, raw12, wordValid, makeWord, pidValue, pidText, Parser,
+// ---- fuel mixture ----
+// Everything is on the gasoline scale, where 14.64:1 is exactly enough air.
+const STOICH = 14.64;
+
+// The mixture the computer is asking for. In closed loop its LAMBSE value
+// swings around 1.00 on purpose while it steers by the O2 sensor, so the
+// target is stoich; in open loop LAMBSE is the target itself.
+function commandedAfr(lambse, closedLoop, pwMs, rpm) {
+  if (lambse == null || !(lambse > 0) || closedLoop == null) return null;
+  if (pwMs === 0 && rpm > 1000) return { afr: null, text: 'fuel cut' };
+  const afr = closedLoop ? STOICH : STOICH * lambse;
+  return { afr, text: afr.toFixed(1) };
+}
+
+// Fuel trims in percent: + means the computer is adding fuel.
+function shortTrim(lambse, closedLoop) { return closedLoop && lambse > 0 ? (1 / lambse - 1) * 100 : null; }
+function longTrim(kamrf) { return kamrf > 0 ? (kamrf - 1) * 100 : null; }   // 0 before the computer reports one
+function signed(v, dp = 0) { if (v == null) return '–'; const t = Math.abs(v).toFixed(dp); return (+t === 0 ? '' : v > 0 ? '+' : '−') + t; }
+
+// Air/fuel ratio from the truck's own O2 sensor. It is a narrowband sensor: its
+// voltage jumps between about 0.1 and 0.9 V right around stoich and barely moves
+// anywhere else, so outside 14.5-14.8 all it can say is "richer" or "leaner".
+const O2_RICH_V = 0.70, O2_LEAN_V = 0.20, AFR_RICH = 14.5, AFR_LEAN = 14.8;
+function afrFromO2(v) {
+  if (v == null) return null;
+  if (v >= O2_RICH_V) return AFR_RICH;
+  if (v <= O2_LEAN_V) return AFR_LEAN;
+  return AFR_LEAN + (v - O2_LEAN_V) / (O2_RICH_V - O2_LEAN_V) * (AFR_RICH - AFR_LEAN);
+}
+// Mixture gauge: while the sensor is switching, the average over the last 10 s
+// is a real number; when it sits at one end, only the direction is known.
+class O2Gauge {
+  constructor() { this.h = []; }
+  update(t, v) {
+    if (v == null) { this.h = []; return null; }
+    this.h.push({ t, v });
+    while (this.h.length && t - this.h[0].t > 10000) this.h.shift();
+    let lo = Infinity, hi = -Infinity, sum = 0;
+    for (const x of this.h) { lo = Math.min(lo, x.v); hi = Math.max(hi, x.v); sum += afrFromO2(x.v); }
+    const last5 = this.h.filter(x => t - x.t <= 4000);
+    const stuckRich = last5.every(x => x.v >= O2_RICH_V), stuckLean = last5.every(x => x.v <= O2_LEAN_V);
+    if (stuckRich) return { afr: null, text: '<' + AFR_RICH, side: 'rich' };
+    if (stuckLean) return { afr: null, text: '>' + AFR_LEAN, side: 'lean' };
+    const afr = sum / this.h.length;
+    return { afr, text: afr.toFixed(1), side: 'even' };
+  }
+}
+// Average of the last few seconds, for values that swing on purpose.
+class Smooth {
+  constructor(ms) { this.ms = ms; this.h = []; }
+  update(t, v) {
+    if (v == null) { this.h = []; return null; }
+    this.h.push({ t, v });
+    while (t - this.h[0].t > this.ms) this.h.shift();
+    return this.h.reduce((a, x) => a + x.v, 0) / this.h.length;
+  }
+}
+
+// ---- temperature warnings: 0 fine, 1 hot, 2 stop ----
+// A level holds until the temperature is 4 degrees back under its limit.
+function tempLevel(f, warn, stop, prev = 0) {
+  if (f == null) return 0;
+  if (f >= stop || (prev === 2 && f > stop - 4)) return 2;
+  if (f >= warn || (prev >= 1 && f > warn - 4)) return 1;
+  return 0;
+}
+
+// ---- one drive: peaks and totals ----
+// Feed it several times a second. Miles and gallons come from the board's own
+// trip counters, so nothing is lost while the phone's screen is off.
+const DRIVE_END_MS = 30000;        // engine off this long: the drive is over
+const DRIVE_RESUME_MS = 600000;    // running again within this: same drive
+class DriveLog {
+  constructor(saved) { this.s = saved || null; this.prev = null; }
+  static fresh(now) {
+    return { start: now, lastRun: now, ended: false, runS: 0, moveS: 0, idleS: 0, lockS: 0, hotS: 0, mi: 0, gal: 0, idleGal: 0,
+             vmax: 0, ect: null, trans: null, epcMax: null, ltSum: 0, ltS: 0, tripMi: null, tripGal: null };
+  }
+  // Returns 'ended' once, when a drive worth keeping is over.
+  update(now, d) {
+    const running = d.rpm != null && d.rpm > 300;
+    let s = this.s;
+    if (running && (!s || now - s.lastRun > DRIVE_RESUME_MS)) s = this.s = DriveLog.fresh(now);
+    if (!s) return null;
+    if (running) {
+      s.ended = false;
+      const dt = this.prev && this.prev.running ? Math.min(65, Math.max(0, (now - this.prev.now) / 1000)) : 0;
+      const mph = d.mph || 0;
+      s.lastRun = now; s.runS += dt;
+      if (mph >= 1) s.moveS += dt; else { s.idleS += dt; s.idleGal += (d.gph || 0) * dt / 3600; }
+      if (d.locked) s.lockS += dt;
+      if (d.coolLevel > 0) s.hotS += dt;
+      if (mph > s.vmax) s.vmax = mph;
+      if (d.ect != null && (!s.ect || d.ect > s.ect.f)) s.ect = { f: d.ect, t: now };
+      if (d.transF != null && (!s.trans || d.transF > s.trans.f)) s.trans = { f: d.transF, t: now };
+      if (d.epc != null && (s.epcMax == null || d.epc > s.epcMax)) s.epcMax = d.epc;
+      if (d.ltft != null && d.closedLoop) { s.ltSum += d.ltft * dt; s.ltS += dt; }
+    }
+    if (d.tripMi != null && d.tripGal != null) {
+      if (s.tripMi != null && !s.ended) { s.mi += Math.max(0, d.tripMi - s.tripMi); s.gal += Math.max(0, d.tripGal - s.tripGal); }
+      s.tripMi = d.tripMi; s.tripGal = d.tripGal;   // a trip reset just moves the baseline
+    }
+    this.prev = { now, running };
+    if (!running && !s.ended && now - s.lastRun > DRIVE_END_MS) { s.ended = true; return DriveLog.worthKeeping(s) ? 'ended' : null; }
+    return null;
+  }
+  static worthKeeping(s) { return s.mi >= 0.5 || s.runS >= 180; }
+}
+function hms(sec) { const m = Math.round(sec / 60), h = Math.floor(m / 60); return h ? h + ' h ' + (m % 60) + ' min' : m + ' min'; }
+function driveRows(s, clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) {
+  const pct = (a, b) => b > 0 ? Math.round(a / b * 100) + '%' : '–';
+  const r = [
+    ['Time', hms(s.runS)],
+    ['Distance', s.mi.toFixed(1) + ' mi'],
+    ['Fuel', s.gal.toFixed(2) + ' gal'],
+    ['Average MPG', s.gal > 0.01 ? (s.mi / s.gal).toFixed(1) : '–'],
+    ['Average speed while moving', s.moveS > 30 ? Math.round(s.mi / s.moveS * 3600) + ' mph' : '–'],
+    ['Top speed', Math.round(s.vmax) + ' mph'],
+    ['Peak coolant', s.ect ? Math.round(s.ect.f) + ' °F at ' + clock(s.ect.t) : '–'],
+    ['Peak trans fluid', s.trans ? Math.round(s.trans.f) + ' °F at ' + clock(s.trans.t) : '–'],
+    ['Idling', hms(s.idleS) + ', ' + s.idleGal.toFixed(2) + ' gal'],
+    ['Converter locked', pct(s.lockS, s.moveS) + ' of moving time'],
+    ['Average long-term trim', s.ltS > 30 ? signed(s.ltSum / s.ltS, 1) + '%' : '–']
+  ];
+  if (s.hotS >= 1) r.splice(7, 0, ['Coolant over the warning', s.hotS < 60 ? Math.round(s.hotS) + ' s' : hms(s.hotS)]);
+  return r;
+}
+
+// ---- recording: rows are arrays in REC_COLS order ----
+const REC_EXTRA = ['trans_f', 'selector', 'gear', 'ratio', 'lockup', 'tcase', 'mpg', 'gph', 'afr_cmd', 'afr_o2', 'stft_pct', 'ltft_pct'];
+const REC_COLS = ['time', ...PIDS.map(p => p.name), ...REC_EXTRA];
+// Columns the truck never sent are left out.
+function recCsv(rows, cols = REC_COLS) {
+  const keep = cols.map((c, k) => rows.some(r => r[k] !== '' && r[k] != null) ? k : -1).filter(k => k >= 0);
+  return [keep.map(k => cols[k]).join(','), ...rows.map(r => keep.map(k => r[k] == null ? '' : r[k]).join(','))].join('\n') + '\n';
+}
+
+if (typeof module !== 'undefined') module.exports = { STOICH, commandedAfr, shortTrim, longTrim, signed, afrFromO2, O2Gauge, Smooth, tempLevel,
+  DriveLog, driveRows, REC_COLS, recCsv, PIDS, PID_BY_ID, raw12, wordValid, makeWord, pidValue, pidText, Parser,
   decodeMsg, Writer, frameMsg, voltsToF, fToVolts, transRatio, gearFromRatio, gearFromCmd, slipPct, selectorFrom, tcState, codeText, E4OD };
 </script>
 
@@ -607,7 +776,8 @@ const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
 const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 
 // ---- settings kept on the phone ----
-const DEFAULTS = { axle: 4.10, tire: 31.7, gearMode: 'x2', theme: 'auto', wake: true, reconnect: true,
+const DEFAULTS = { axle: 4.10, tire: 31.7, gearMode: 'x2', theme: 'auto', wake: true, reconnect: true, beep: true,
+                   coolWarn: 215, coolStop: 230, transWarn: 220, transStop: 240,
                    prndl: {}, tc: { wired: [false, false], base: null } };
 let cfg = loadCfg();
 function loadCfg() {
@@ -702,15 +872,30 @@ function derive() {
   d.inGear = b0 ? !!(b0.lo & 0x40) : null;
   d.tc = tcState(st.inputs, tcCfg());
   d.mpg = st.mpg;
+  // mixture, trims and commanded pressure
+  const now = Date.now(), lam = val(0x0D);
+  d.afrCmd = commandedAfr(lam, d.closedLoop, d.pw, d.rpm);
+  d.o2 = val(0x08);
+  d.afrO2 = o2Gauge.update(now, d.o2);
+  d.stft = stSmooth.update(now, shortTrim(lam, d.closedLoop));
+  d.ltft = longTrim(val(0x28));
+  d.epc = val(0x36);
+  d.transF = d.trans ? d.trans.f : null;
+  if (d.trans && d.trans.below) d.transF = null;
+  // warnings and this drive's peaks
+  d.coolLevel = alarmLv.cool = tempLevel(d.ect, cfg.coolWarn, cfg.coolStop, alarmLv.cool);
+  d.transLevel = alarmLv.trans = tempLevel(d.transF, cfg.transWarn, cfg.transStop, alarmLv.trans);
   return d;
 }
+const o2Gauge = new O2Gauge(), stSmooth = new Smooth(5000), alarmLv = { cool: 0, trans: 0 };
 
 // ---- formatting ----
 function fmt(v, dp = 0) { return v == null || Number.isNaN(v) ? '–' : Number(v).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp }); }
 function tempText(t) { if (!t) return '–'; if (t.f == null) return '–'; return (t.below ? '<' : t.above ? '>' : '') + fmt(t.f); }
-function ro(label, value, unit, cls = '') {
+const LEVEL_CLS = ['', 'hot', 'stop'];
+function ro(label, value, unit, cls = '', peak = null) {
   const stale = value === '–' ? ' stale' : '';
-  return `<div class="ro${stale} ${cls}"><div class="lbl">${label}</div><div class="val">${value}<span class="u">${unit}</span></div></div>`;
+  return `<div class="ro${stale} ${cls}"><div class="lbl">${label}</div><div class="val">${value}<span class="u">${unit}</span></div>${peak != null ? `<div class="pk">${peak}</div>` : ''}</div>`;
 }
 
 // ---- Dash ----
@@ -743,16 +928,19 @@ function renderDash(d) {
 
   const m = d.mpg, mv = m && m.valid && m.mpg > 0 ? fmt(m.mpg, 1) : '–';
   const trip = m && m.tripGal > 0.01 ? fmt(m.tripMi / m.tripGal, 1) : '–';
+  const dr = drives().s && !drives().s.ended ? drives().s : null;
   $('mpgRo').innerHTML = ro('MPG now', mv, '') + ro('Trip MPG', trip, '');
   $('bigRo').innerHTML = ro('Engine', fmt(d.rpm), 'rpm') + ro('Speed', fmt(d.mph), 'mph');
   $('smallRo').innerHTML =
-    ro('Coolant', d.ect == null ? '–' : fmt(d.ect), '°F') +
-    ro('Trans fluid', tempText(d.trans), '°F') +
+    ro('Coolant', d.ect == null ? '–' : fmt(d.ect), '°F', LEVEL_CLS[d.coolLevel], dr && dr.ect ? 'peak ' + fmt(dr.ect.f) : '\u00a0') +
+    ro('Trans fluid', tempText(d.trans), '°F', LEVEL_CLS[d.transLevel], dr && dr.trans ? 'peak ' + fmt(dr.trans.f) : '\u00a0') +
+    ro('AFR target', d.afrCmd ? d.afrCmd.text : '–', '', '', d.closedLoop == null ? '\u00a0' : d.closedLoop ? 'closed loop' : 'open loop') +
+    ro('AFR at O2', d.afrO2 ? d.afrO2.text : '–', '', d.closedLoop === false ? 'stale' : '', !d.afrO2 ? '\u00a0' : { rich: 'rich', lean: 'lean', even: 'on target' }[d.afrO2.side]) +
+    ro('Short trim', signed(d.stft), '%') +
+    ro('Long trim', signed(d.ltft), '%') +
     ro('Battery', fmt(d.vbat, 1), 'V') +
     ro('Spark', fmt(d.spark, 1), '°') +
     ro('Manifold', fmt(d.map, 1), 'inHg') +
-    ro('Throttle', fmt(d.tp, 2), 'V') +
-    ro('Pulse width', fmt(d.pw, 2), 'ms') +
     ro('Load', fmt(d.load), '%') +
     ro('Fuel flow', m && m.valid ? fmt(m.gph, 2) : '–', 'gal/h') +
     ro('Air', d.act == null ? '–' : fmt(d.act), '°F');
@@ -775,6 +963,11 @@ function renderData(d) {
   r('Gear from speed', d.gearRatio || '–', '', d.ratio != null ? 'ratio ' + fmt(d.ratio, 2) : 'needs 8 mph+');
   r('Converter clutch', d.tccDuty == null ? '–' : fmt(d.tccDuty) + '%', '', d.slip != null ? 'slip ' + fmt(d.slip, 1) + '%' : '');
   r('O/D cancel', d.odOff == null ? '–' : d.odOff ? 'on' : 'off', '', '');
+  r('AFR target', d.afrCmd ? d.afrCmd.text : '–', '', 'what the computer is asking for');
+  r('AFR at the O2 sensor', d.afrO2 ? d.afrO2.text : '–', '', 'this sensor only reads 14.5 to 14.8; past that, just richer or leaner. In open loop, air pump air can make it read lean');
+  r('Short-term fuel trim', signed(d.stft, 1), '%', 'closed loop only, 5-second average; + adds fuel');
+  r('Long-term fuel trim', signed(d.ltft, 1), '%', 'moves in steps of about 6%');
+  r('Trans pressure, commanded', d.epc == null ? '–' : fmt(d.epc), 'psi', 'EPC pressure the computer asks for, not a measurement; the psi scale isn\u2019t confirmed');
   r('Closed loop', d.closedLoop == null ? '–' : d.closedLoop ? 'yes' : 'no', '', '');
   r('Transfer case', d.tc.pos || 'not wired', '', d.tc.volts.map((v, k) => v == null ? '' : 'in' + (k + 1) + ' ' + fmt(v, 1) + ' V').join(' '));
   if (d.mpg) {
@@ -888,8 +1081,11 @@ function fillFuelForm() {
 
 // ---- redraw loop ----
 let tab = 'dash';
+let last = null;
 function redraw() {
-  const d = derive();
+  const d = last = derive();
+  trackDrive(d);
+  showAlarm();
   if (tab === 'dash') renderDash(d);
   else if (tab === 'data') renderData(d);
   else if (tab === 'codes') renderCodes();
@@ -898,7 +1094,6 @@ function redraw() {
   linkLabel();
   if (rec) recordRow(d);
 }
-setInterval(redraw, 250);
 
 // =====================================================================
 // Bluetooth
@@ -988,6 +1183,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // Demo: a made-up drive, sent through the same parser as the truck's data
 // =====================================================================
 function startDemo(t0 = 0) {
+  demoDrive = new DriveLog();
   const w = { t: t0, ect: Math.min(196, 120 + t0), tot: Math.min(168, 105 + t0), tripGal: 1.9, tripMi: 23.6, tankGal: 3.2, tankMi: 41, codes: null, codeAt: 0 };
   const pdlRaw = DEMO_PRNDL;
   const push = (type, wr) => parser.feed(frameMsg(type, wr));
@@ -1014,10 +1210,13 @@ function startDemo(t0 = 0) {
     put(0x01, rpm / 4); put(0x0C, pw / 0.0768); put(0x17, mph * 2); put(0x04, (mph > 1 ? 24 + tp * 4 : 13) / 0.25);
     put(0x10, w.ect / 2); put(0x0F, 72 / 2); put(0x11, (14.1 + Math.sin(w.t) * .05) * 16); put(0x09, tp / 0.004875);
     put(0x02, (tp > 1.5 ? 19 : mph > 1 ? 15.5 : 11.2) * 8); put(0x03, 29.4 * 8); put(0x27, (tp > 1.5 ? 68 : mph > 1 ? 41 : 19) / 0.0488);
-    put(0x0D, 2048); put(0x1B, (od ? 0x100 : 0) | (w.ect > 150 ? 1 : 0)); put(0x1A, (sel === 'P' || sel === 'N') ? 0x80 : 0xC0);
+    const open = w.ect <= 150 || (c > 10 && c < 24);   // cold, or pulling hard: open loop, rich
+    put(0x0D, open ? 1870 : 2048 * (1 + 0.04 * Math.sin(w.t * 2.5))); put(0x1B, (od ? 0x100 : 0) | (open ? 0x40 : 1));
+    put(0x08, 1024 - (open ? 0.86 : 0.48 + 0.4 * Math.sin(w.t * 2.5)) / 0.002675);
+ put(0x1A, (sel === 'P' || sel === 'N') ? 0x80 : 0xC0);
     put(0x06, fToVolts(w.ect) / 0.004875); put(0x05, fToVolts(72) / 0.004875); put(0x37, fToVolts(w.tot) / 0.004875);
     put(0x38, pdlRaw[sel]); put(0x32, 2 * (gear || 1)); put(0x30, lock ? 2048 : 0); put(0x0E, tp > 1.5 ? 0 : 0xFF);
-    put(0x15, 1100); put(0x2A, 650 / 16); put(0x28, 0); put(0x36, 410); put(0x2F, sel === 'P' || sel === 'N' ? 0 : 1);
+    put(0x15, 1100); put(0x2A, 650 / 16); put(0x28, 15); put(0x36, tp > 1.5 ? 32 : 10); put(0x2F, sel === 'P' || sel === 'N' ? 0 : 1);
     push('V', V);
     if (Math.round(w.t * 10) % 5 === 0) {
       push('S', new Writer().u8(2).u8(1).u16(96).u8(4).u8(1).u8(0x21).u8(0x21).u8(0).u8(0).u16(0xFA).u16(0x1D).u8(0).i8(-1).u8(1));
@@ -1042,8 +1241,10 @@ function startDemo(t0 = 0) {
 }
 function stopDemo() {
   if (!demo) return;
+  const s = demoDrive.s;
   demo.stop();
   demo = null;
+  if (s) showDrive(s, 'Demo drive summary');
   st.vals.clear(); st.status = st.rx = st.mpg = st.codes = st.inputs = null;
   $('btnDemo').textContent = 'Start demo';
   releaseWake();
@@ -1052,19 +1253,57 @@ function stopDemo() {
 // =====================================================================
 // Recording
 // =====================================================================
-let rec = null;
+let rec = null;      // { id, rows, sent, last } while recording
 function recordRow(d) {
   const now = Date.now();
-  if (now - rec.last < 500) return;
+  if (now - rec.last < 200) return;
   rec.last = now;
-  const row = { time: new Date(now).toISOString() };
-  for (const p of PIDS) { const o = rawOf(p.id); row[p.name] = o ? pidText(p, o.lo, o.hi) : ''; }
-  row.trans_f = d.trans && d.trans.f != null ? d.trans.f.toFixed(0) : '';
-  row.selector = d.sel || ''; row.gear = d.gear || ''; row.ratio = d.ratio != null ? d.ratio.toFixed(3) : '';
-  row.lockup = d.locked == null ? '' : d.locked ? 1 : 0; row.tcase = d.tc.pos || '';
-  row.mpg = d.mpg && d.mpg.valid ? d.mpg.mpg.toFixed(2) : ''; row.gph = d.mpg && d.mpg.valid ? d.mpg.gph.toFixed(3) : '';
-  rec.rows.push(row);
-  $('recState').textContent = rec.rows.length + ' rows';
+  const x = { trans_f: d.trans && d.trans.f != null ? d.trans.f.toFixed(0) : '', selector: d.sel || '', gear: d.gear || '',
+    ratio: d.ratio != null ? d.ratio.toFixed(3) : '', lockup: d.locked == null ? '' : d.locked ? 1 : 0, tcase: d.tc.pos || '',
+    mpg: d.mpg && d.mpg.valid ? d.mpg.mpg.toFixed(2) : '', gph: d.mpg && d.mpg.valid ? d.mpg.gph.toFixed(3) : '',
+    afr_cmd: d.afrCmd ? d.afrCmd.text : '', afr_o2: d.afrO2 ? d.afrO2.text : '',
+    stft_pct: d.stft != null ? d.stft.toFixed(1) : '', ltft_pct: d.ltft != null ? d.ltft.toFixed(1) : '' };
+  rec.rows.push([new Date(now).toISOString(), ...PIDS.map(p => { const o = rawOf(p.id); return o ? pidText(p, o.lo, o.hi) : ''; }), ...REC_EXTRA.map(k => x[k])]);
+  $('recState').textContent = fmt(rec.rows.length) + ' rows';
+  if (now - rec.kept >= 5000) keepRows(now);
+}
+// A running copy in the browser's database. If the page dies, the next visit offers it.
+let recDb = null;
+const recDbReady = new Promise(res => {
+  try {
+    const q = indexedDB.open('f350rec', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('chunks', { autoIncrement: true });
+    q.onsuccess = () => { recDb = q.result; res(); };
+    q.onerror = () => res();
+  } catch (e) { res(); }
+});
+function keepRows(now) {
+  rec.kept = now;
+  if (!recDb || rec.sent >= rec.rows.length) return;
+  const from = rec.sent, chunk = { id: rec.id, cols: REC_COLS, rows: rec.rows.slice(from) };
+  rec.sent = rec.rows.length;
+  try {
+    const t = recDb.transaction('chunks', 'readwrite'), r = rec;
+    t.objectStore('chunks').add(chunk);
+    t.onabort = () => { r.sent = Math.min(r.sent, from); log('Couldn\u2019t back up the recording: ' + (t.error ? t.error.message : 'storage')); };
+  } catch (e) { rec.sent = from; }
+}
+function keptChunks() {
+  return recDbReady.then(() => new Promise(res => {
+    if (!recDb) return res([]);
+    const q = recDb.transaction('chunks').objectStore('chunks').getAll();
+    q.onsuccess = () => res(q.result); q.onerror = () => res([]);
+  }));
+}
+function forgetKept() { if (recDb) recDb.transaction('chunks', 'readwrite').objectStore('chunks').clear(); }
+async function offerKept() {
+  const c = await keptChunks(), n = c.reduce((a, x) => a + x.rows.length, 0);
+  $('recKeptRow').hidden = !n || !!rec;
+  if (n) $('recKept').textContent = 'From ' + new Date(c[0].id).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ', ' + fmt(n) + ' rows';
+}
+async function saveKept() {
+  const c = await keptChunks();
+  if (c.length) saveFile('f350-drive-' + stamp(new Date(c[0].id)) + '.csv', recCsv(c.flatMap(x => x.rows), c[0].cols), 'text/csv');
 }
 function saveFile(name, text, typ) {
   const a = document.createElement('a');
@@ -1073,7 +1312,86 @@ function saveFile(name, text, typ) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-function stamp() { return new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-'); }
+function stamp(t = new Date()) {   // the phone's own clock, not UTC
+  const p = n => String(n).padStart(2, '0');
+  return [t.getFullYear(), p(t.getMonth() + 1), p(t.getDate()), p(t.getHours()), p(t.getMinutes())].join('-');
+}
+
+// =====================================================================
+// Drives: peaks while driving, a summary afterwards
+// =====================================================================
+function stored(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; } }
+function store(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* full or private: not kept */ } }
+const realDrive = new DriveLog(stored('f350drive', null));
+let demoDrive = null, driveSaved = 0, pastDrives = stored('f350drives', []);
+function drives() { return demo ? demoDrive : realDrive; }
+function trackDrive(d) {
+  const log = drives(), now = Date.now(), m = st.mpg;
+  const ev = log.update(now, { rpm: d.rpm, mph: d.mph, ect: d.ect, transF: d.transF, locked: d.locked, epc: d.epc, ltft: d.ltft, closedLoop: d.closedLoop,
+    coolLevel: d.coolLevel, gph: m && m.valid ? m.gph : null, tripMi: m && fresh() ? m.tripMi : null, tripGal: m && fresh() ? m.tripGal : null });
+  if (demo) return;
+  if (ev === 'ended') {
+    pastDrives = [Object.assign({}, log.s), ...pastDrives.filter(x => x.start !== log.s.start)].slice(0, 20);
+    store('f350drives', pastDrives);
+    listDrives();
+    showDrive(log.s);
+  }
+  if (ev || now - driveSaved > 5000) { driveSaved = now; if (log.s) store('f350drive', log.s); }
+}
+function fresh() { return performance.now() - st.lastMsg < 3000; }
+function showDrive(s, title = 'Drive summary') {
+  $('driveTitle').textContent = title;
+  $('driveWhen').textContent = new Date(s.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  $('driveRows').innerHTML = driveRows(s).map(([k, v]) => `<tr><td class="n">${k}</td><td class="v">${v}</td></tr>`).join('');
+  if (!$('drive').open) $('drive').showModal();
+}
+function listDrives() {
+  $('drives').innerHTML = pastDrives.map((s, k) => `<button class="rowbtn" data-drive="${k}">${new Date(s.start).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${s.mi.toFixed(1)} mi · ${s.gal > 0.01 ? (s.mi / s.gal).toFixed(1) + ' mpg' : hms(s.runS)}</button>`).join('') || '<p class="hint">None yet.</p>';
+}
+
+// =====================================================================
+// Temperature warning
+// =====================================================================
+const alarmState = { key: '', silenced: false, beepAt: 0, testUntil: 0 };
+let audio = null;
+function armSound() {   // browsers only allow sound after a tap
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) { /* no sound */ }
+}
+function beep(times) {
+  if (!cfg.beep) return;
+  if (navigator.vibrate) navigator.vibrate(Array(times).fill([300, 150]).flat());
+  if (!audio) return;
+  for (let k = 0; k < times; k++) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + k * 0.35;
+    o.type = 'square'; o.frequency.value = 1050; g.gain.setValueAtTime(0.25, t); g.gain.setValueAtTime(0, t + 0.2);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.22);
+  }
+}
+function showAlarm() {
+  const now = Date.now(), a = alarmState, test = now < a.testUntil;
+  const cool = test ? 1 : alarmLv.cool, trans = test ? 0 : alarmLv.trans, lv = Math.max(cool, trans);
+  const key = cool + '/' + trans + (test ? 't' : '');
+  if (key !== a.key) {
+    const [c0, t0] = a.key.split('/').map(x => parseInt(x) || 0);
+    if (cool > c0 || trans > t0) { a.silenced = false; a.beepAt = 0; }   // got worse: sound again
+    a.key = key;
+  }
+  const el = $('alarm');
+  el.hidden = !lv;
+  if (!lv) return;
+  el.className = 'alarm' + (lv === 2 ? ' stop' : '');
+  const parts = [];
+  if (test) parts.push('Test: this is what a warning looks like');
+  else {
+    if (cool) parts.push('Coolant ' + fmt(last.ect) + ' °F');
+    if (trans) parts.push('Trans fluid ' + fmt(last.transF) + ' °F');
+    parts.push(lv === 2 ? 'pull over' : 'running hot');
+  }
+  const text = parts.join(' · ');
+  if ($('alarmText').textContent !== text) $('alarmText').textContent = text;
+  $('alarmOk').hidden = a.silenced;
+  if (!a.silenced && now >= a.beepAt) { beep(lv === 2 ? 5 : 3); a.beepAt = now + (lv === 2 ? 10000 : 30000); }
+}
 
 // =====================================================================
 // Wiring up the page
@@ -1088,6 +1406,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('cl
 }));
 
 $('btnConnect').addEventListener('click', () => {
+  armSound();
   if (demo) return stopDemo();
   if (connected || wantConnected) return disconnect();
   connect();
@@ -1100,15 +1419,32 @@ $('btnExplore').addEventListener('click', () => send('map explore'));
 $('btnDefaultMap').addEventListener('click', () => send('map default'));
 $('chkRaw').addEventListener('change', e => send(e.target.checked ? 'raw on' : 'raw off'));
 $('cmdForm').addEventListener('submit', e => { e.preventDefault(); const c = $('cmdIn').value.trim(); if (c) send(c); $('cmdIn').value = ''; });
-$('btnRec').addEventListener('click', () => {
-  if (!rec) { rec = { rows: [], last: 0 }; $('btnRec').textContent = 'Stop and save'; $('recState').textContent = 'Recording…'; return; }
-  const rows = rec.rows; rec = null;
+$('btnRec').addEventListener('click', async () => {
+  if (!rec) {
+    const c = await keptChunks();
+    if (c.length && !recSaved && !confirm('The last recording hasn\u2019t been saved to a file. Start a new one and lose it?')) return;
+    forgetKept(); recSaved = false;
+    const now = Date.now();
+    rec = { id: now, rows: [], sent: 0, last: 0, kept: now };
+    $('recKeptRow').hidden = true;
+    $('btnRec').textContent = 'Stop and save'; $('recState').textContent = 'Recording…';
+    return;
+  }
+  keepRows(Date.now());
+  const { rows, id } = rec; rec = null;
   $('btnRec').textContent = 'Start recording';
   if (!rows.length) { $('recState').textContent = 'Nothing recorded'; return; }
-  const cols = Object.keys(rows[0]);
-  saveFile('f350-drive-' + stamp() + '.csv', cols.join(',') + '\n' + rows.map(r => cols.map(c => r[c]).join(',')).join('\n'), 'text/csv');
-  $('recState').textContent = 'Saved ' + rows.length + ' rows';
+  saveFile('f350-drive-' + stamp(new Date(id)) + '.csv', recCsv(rows), 'text/csv');
+  recSaved = true;
+  $('recState').textContent = 'Saved ' + fmt(rows.length) + ' rows';
+  offerKept();
 });
+let recSaved = false;   // the copy in the database has been written to a file
+$('btnRecKept').addEventListener('click', async () => { await saveKept(); recSaved = true; });
+$('drives').addEventListener('click', e => { const b = e.target.closest('button[data-drive]'); if (b) showDrive(pastDrives[+b.dataset.drive]); });
+$('driveClose').addEventListener('click', () => $('drive').close());
+$('alarmOk').addEventListener('click', () => { alarmState.silenced = true; showAlarm(); });
+$('btnAlarmTest').addEventListener('click', () => { armSound(); alarmState.key = ''; alarmState.testUntil = Date.now() + 5000; showAlarm(); });
 $('btnReport').addEventListener('click', () => {
   const d = derive(), s = st.status, r = st.rx, lines = ['F-350 data link report ' + new Date().toString(), 'App ' + APP_VERSION, ''];
   if (s) lines.push('Link: ' + JSON.stringify(s));
@@ -1127,8 +1463,11 @@ $('btnReport').addEventListener('click', () => {
 });
 
 // Setup form
+const LIMITS = [['coolWarn', 'cfgCoolWarn'], ['coolStop', 'cfgCoolStop'], ['transWarn', 'cfgTransWarn'], ['transStop', 'cfgTransStop']];
 function syncSetupForm() {
   $('cfgAxle').value = cfg.axle; $('cfgTire').value = cfg.tire; $('cfgGearOff').value = cfg.gearMode || 'x2';
+  for (const [k, id] of LIMITS) $(id).value = cfg[k];
+  $('cfgBeep').checked = cfg.beep;
   $('cfgTheme').value = cfg.theme; $('cfgWake').checked = cfg.wake; $('cfgReconnect').checked = cfg.reconnect;
   $('tcW1').checked = !!cfg.tc.wired[0]; $('tcW2').checked = !!cfg.tc.wired[1];
   $('about').textContent = 'App version ' + APP_VERSION + '. Settings on this page stay on this phone.';
@@ -1136,6 +1475,14 @@ function syncSetupForm() {
 const num = (id, fallback) => { const v = parseFloat($(id).value); return Number.isFinite(v) && v > 0 ? v : fallback; };
 $('cfgAxle').addEventListener('change', () => { cfg.axle = num('cfgAxle', cfg.axle); saveCfg(); });
 $('cfgTire').addEventListener('change', () => { cfg.tire = num('cfgTire', cfg.tire); saveCfg(); });
+for (const [k, id] of LIMITS) $(id).addEventListener('change', () => {
+  const v = num(id, cfg[k]);
+  if (v >= 150 && v <= 300) cfg[k] = v;
+  if (cfg.coolStop <= cfg.coolWarn) cfg.coolStop = cfg.coolWarn + 15;      // stop is always above the warning
+  if (cfg.transStop <= cfg.transWarn) cfg.transStop = cfg.transWarn + 20;
+  saveCfg(); syncSetupForm();
+});
+$('cfgBeep').addEventListener('change', e => { cfg.beep = e.target.checked; saveCfg(); });
 $('cfgGearOff').addEventListener('change', e => { cfg.gearMode = e.target.value; saveCfg(); });
 $('cfgTheme').addEventListener('change', e => { cfg.theme = e.target.value; saveCfg(); applyTheme(); });
 $('cfgWake').addEventListener('change', e => { cfg.wake = e.target.checked; saveCfg(); if (cfg.wake && (connected || demo)) keepAwake(); else releaseWake(); });
@@ -1169,6 +1516,9 @@ $('btnFill').addEventListener('click', () => {
 function applyTheme() { if (cfg.theme === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = cfg.theme; }
 applyTheme();
 syncSetupForm();
+listDrives();
+offerKept();
+setInterval(redraw, 250);
 if (!navigator.bluetooth) log('This browser has no Bluetooth. Use Chrome on Android to connect; Demo works here.');
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 { const q = new URLSearchParams(location.search); if (q.has('demo')) startDemo(parseFloat(q.get('demo')) || 0); }
