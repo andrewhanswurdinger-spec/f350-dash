@@ -1,6 +1,6 @@
 // sw.js - keeps the app on the phone so it opens with no signal.
 // Bump VERSION when you change any file, so phones pick up the new copy.
-const VERSION = 'f350-1.5';
+const VERSION = 'f350-1.6';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'fonts/barlow-latin-400-normal.woff2', 'fonts/barlow-latin-500-normal.woff2',
   'fonts/barlow-semi-condensed-latin-500-normal.woff2', 'fonts/barlow-semi-condensed-latin-600-normal.woff2'];
@@ -16,7 +16,7 @@ self.addEventListener('activate', e => {
 // 'no-cache' makes the browser check with the server every time instead of
 // reusing its own copy for up to 10 minutes after an update.
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;   // GitHub's answers aren't kept
   const fresh = e.request.mode === 'navigate'
     ? new Request(e.request.url, { cache: 'no-cache' })   // a page load can't be copied with options
     : new Request(e.request, { cache: 'no-cache' });
